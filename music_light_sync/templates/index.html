@@ -28,7 +28,7 @@
 </head>
 <body>
   <h1>Music Light Sync</h1>
-  <p>FM receiver and local Govee reactive lighting, v0.2.0</p>
+  <p>FM receiver and local Govee reactive lighting, v0.3.0</p>
   <section>
     <h2>Receiver</h2>
     <strong id="status" aria-live="polite">Connecting...</strong>
@@ -43,9 +43,9 @@
   </section>
   <section>
     <h2>Lighting</h2>
-    <p>Configured LAN light addresses: <strong>{{ lights_count }}</strong></p>
+    <p>Configured LAN light addresses: <strong id="light-count">{{ lights_count }}</strong></p>
     <p id="lighting-status">Lighting is disabled.</p>
-    <button id="discover">Discover Govee lights</button><div id="devices"></div><label>Selected IP addresses (comma separated)</label><input id="ips"><button id="save-devices">Save devices</button><br><button id="enable">Enable lights</button>
+    <button id="discover">Import Home Assistant lights</button><div id="devices"></div><label>Selected Home Assistant light entities</label><input id="entities"><button id="save-entities">Save HA lights</button><p id="light-error"></p><label>Selected IP addresses (comma separated)</label><input id="ips"><button id="save-devices">Save devices</button><br><button id="enable">Enable lights</button>
     <button id="disable" class="stop">Stop lights</button>
     <p class="hint">Only whole-device colors are supported. Stop prevents additional commands, but does not restore previous scenes.</p>
   </section>
@@ -86,18 +86,24 @@
     }));
     el("enable").addEventListener("click", () => apply({enabled:true}));
     el("disable").addEventListener("click", () => apply({enabled:false}));
+    el("save-entities").onclick=()=>apply({entities:el("entities").value.split(",").map(x=>x.trim()).filter(Boolean)});
     el("save-devices").onclick=()=>apply({devices:el("ips").value.split(",").map(x=>x.trim()).filter(Boolean)});
     el("discover").onclick=async()=>{
       try {
         const r=await fetch("api/discover"); const data=await r.json();
         if(!r.ok) throw Error(data.error);
         el("devices").replaceChildren();
+        for(const dev of data.entities||[]){
+          const b=document.createElement("button"); b.textContent=dev.name+" ("+dev.entity_id+")";
+          b.onclick=()=>{el("entities").value=[...new Set([...el("entities").value.split(",").map(x=>x.trim()).filter(Boolean),dev.entity_id])].join(", ");};
+          el("devices").append(b);
+        }
         for(const dev of data.devices){
           const b=document.createElement("button"); b.textContent=dev.sku+" "+dev.ip;
           b.onclick=()=>{el("ips").value=[...new Set([...el("ips").value.split(",").map(x=>x.trim()).filter(Boolean),dev.ip])].join(", ");};
           el("devices").append(b);
         }
-        if(!data.devices.length) el("devices").textContent="No devices replied. Enter IPs manually.";
+        if(!data.devices.length && !(data.entities||[]).length) el("devices").textContent="No devices replied. Enter IPs manually.";
       } catch(e){el("notice").textContent=e.message;}
     };
     let initialized=false;
@@ -108,9 +114,9 @@
         const state = await response.json();
         if(!initialized){
           for(const key of ["frequency","sensitivity","palette","effect","refresh_rate","brightness"]) el(key).value=state[key];
-          el("ips").value=state.devices.join(", "); initialized=true;
+          el("ips").value=state.devices.join(", "); el("entities").value=state.entities.join(", "); initialized=true;
         }
-        el("bpm").textContent=state.bpm;
+        el("bpm").textContent=state.bpm; el("light-count").textContent=state.lights_count; el("light-error").textContent=state.light_error||"";
         const canvas=el("spectrum"), ctx=canvas.getContext("2d");
         ctx.clearRect(0,0,canvas.width,canvas.height);
         const bins=state.spectrum||[];

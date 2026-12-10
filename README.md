@@ -69,3 +69,6 @@ License: MIT. Contributions and hardware test reports welcome.
 
 ## v0.2.0
 Adds multicast discovery, manual device selection, persistent settings, spectrum display, approximate BPM, three effects and adjustable output rate. Host networking is used for multicast; HTTP requests are restricted to the Supervisor ingress proxy. Device restoration, latency compensation and per-device effects remain pending. Brightness scales RGB values rather than issuing a separate brightness command.
+
+## v0.3.0
+Import RGB-capable Home Assistant light entities via Supervisor API instead of competing for UDP 4002. Select and save entities in the dashboard. Direct UDP remains available by manual IP. Avoid selecting the same physical light through both methods. HA commands are asynchronous and limited to one outstanding request. State restoration and per-device timing remain pending.

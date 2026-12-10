@@ -4,6 +4,9 @@ import json
 import logging
 import os
 import threading
+import urllib.request
+import re
+from concurrent.futures import ThreadPoolExecutor
 import time
 
 from flask import Flask, jsonify, render_template, request
@@ -38,9 +41,39 @@ STATE = {
     "beat": False,
     "beat_count": 0,
     "lights_count": len(CONTROLLER.addresses),
-    "effect": "beat", "refresh_rate": 5, "brightness": 100, "bpm": 0, "devices": CONTROLLER.addresses,
+    "entities": [], "effect": "beat", "refresh_rate": 5, "brightness": 100, "bpm": 0, "devices": CONTROLLER.addresses,
 }
 APP = Flask(__name__)
+
+def validate_entities(values):
+    if not isinstance(values, list) or any(not isinstance(v, str) or not re.fullmatch(r"light\.[a-z0-9_]+", v) for v in values):
+        raise ValueError("Expected light entity IDs")
+    return list(dict.fromkeys(values))
+
+def ha_request(path, payload=None):
+    token = os.environ["SUPERVISOR_TOKEN"]
+    req = urllib.request.Request("http://supervisor/core/api/" + path,
+        data=None if payload is None else json.dumps(payload).encode(),
+        headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=4) as response:
+        return json.load(response)
+
+def ha_lights():
+    return [{"entity_id": s["entity_id"], "name": s["attributes"].get("friendly_name", s["entity_id"]),
+             "state": s["state"]} for s in ha_request("states")
+            if s["entity_id"].startswith("light.") and set(s["attributes"].get("supported_color_modes", [])) & {"rgb","rgbw","rgbww","hs","xy"}]
+
+HA_POOL = ThreadPoolExecutor(max_workers=1)
+HA_PENDING = None
+
+def send_ha(entities, rgb):
+    try:
+        ha_request("services/light/turn_on", {"entity_id": entities, "rgb_color": list(rgb)})
+        update(light_error="")
+    except Exception as exc:
+        update(light_error=str(exc))
+
+
 try:
     with open(SETTINGS_PATH, encoding="utf-8") as handle:
         saved = json.load(handle)
@@ -48,7 +81,7 @@ try:
         if key in saved:
             STATE[key] = saved[key]
     CONTROLLER.addresses = normalize_ips(saved.get("devices", CONTROLLER.addresses))
-    STATE.update(devices=CONTROLLER.addresses, lights_count=len(CONTROLLER.addresses))
+    STATE.update(devices=CONTROLLER.addresses, entities=validate_entities(saved.get("entities", [])), lights_count=len(CONTROLLER.addresses)+len(saved.get("entities", [])))
 except (OSError, ValueError, TypeError):
     pass
 
@@ -60,7 +93,7 @@ def ingress_only():
 
 def persist():
     with LOCK:
-        data = {key: STATE[key] for key in ("frequency", "sensitivity", "palette", "effect", "refresh_rate", "brightness", "devices")}
+        data = {key: STATE[key] for key in ("frequency", "sensitivity", "palette", "effect", "refresh_rate", "brightness", "devices", "entities")}
         with open(SETTINGS_PATH + ".tmp", "w", encoding="utf-8") as handle:
             json.dump(data, handle)
         os.replace(SETTINGS_PATH + ".tmp", SETTINGS_PATH)
@@ -68,8 +101,8 @@ def persist():
 @APP.get("/api/discover")
 def api_discover():
     try:
-        return jsonify(devices=discover())
-    except OSError as exc:
+        return jsonify(devices=[], entities=ha_lights())
+    except Exception as exc:
         return jsonify(error=str(exc)), 503
 
 
@@ -86,6 +119,7 @@ def update(**changes):
 
 def receive_loop():
     """Own the SDR client and reconnect when a network or tuner error occurs."""
+    global HA_PENDING
     last_reported_error = None
     while True:
         try:
@@ -133,7 +167,7 @@ def receive_loop():
                             STATE["beat_count"] += 1
 
                     # Lighting is disabled by default. Silence also disables output.
-                    if (settings["enabled"] and CONTROLLER.addresses
+                    if (settings["enabled"] and (CONTROLLER.addresses or settings["entities"])
                             and features["rms"] > 0.002 and now - last_send >= 1 / settings["refresh_rate"]):
                         rgb = PALETTES[settings["palette"]][
                             palette_index % len(PALETTES[settings["palette"]])
@@ -149,6 +183,8 @@ def receive_loop():
                         with LOCK:
                             if STATE["enabled"]:
                                 CONTROLLER.send_color(rgb)
+                                if settings["entities"] and (HA_PENDING is None or HA_PENDING.done()):
+                                    HA_PENDING = HA_POOL.submit(send_ha, settings["entities"], rgb)
                         last_send = now
 
         except Exception as exc:
@@ -185,6 +221,8 @@ def api_settings():
             if data["palette"] not in PALETTES:
                 raise ValueError("Unknown palette")
             changes["palette"] = data["palette"]
+        if "entities" in data:
+            changes["entities"] = validate_entities(data["entities"])
         if "devices" in data:
             changes["devices"] = normalize_ips(data["devices"])
             changes["lights_count"] = len(changes["devices"])
@@ -201,7 +239,7 @@ def api_settings():
         if "enabled" in data:
             if not isinstance(data["enabled"], bool):
                 raise ValueError("enabled must be true or false")
-            if data["enabled"] and not changes.get("devices", CONTROLLER.addresses):
+            if data["enabled"] and not (changes.get("devices", CONTROLLER.addresses) or changes.get("entities", STATE["entities"])):
                 raise ValueError("Configure LAN-capable light IP addresses first")
             changes["enabled"] = data["enabled"]
     except (ValueError, TypeError, OverflowError) as exc:
@@ -211,6 +249,7 @@ def api_settings():
         if "devices" in changes:
             CONTROLLER.addresses = changes["devices"]
         update(**changes)
+        STATE["lights_count"] = len(CONTROLLER.addresses) + len(STATE["entities"])
         persist()
     LOGGER.info("Dashboard settings updated: %s", list(changes))
     return jsonify(snapshot())
