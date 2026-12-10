@@ -1,0 +1,68 @@
+# Music Light Sync
+
+A **prototype Home Assistant add-on** that receives FM radio through an existing RTL-TCP server, analyzes the audio in real time, and can send beat-reactive whole-device colors to Govee lights using their local LAN API.
+
+> **Early development:** tested with automated Python checks only. Live Govee control, add-on installation, and container runtime have not yet been verified. Use on a trusted LAN. The app never turns lighting on automatically.
+
+## Installation
+
+1. In Home Assistant go to **Settings > Apps > App Store > ⋮ > Repositories**.
+2. Add `https://github.com/ibasebcast/music-light-sync`.
+3. Install **Music Light Sync**.
+4. Set **SDR host** to your RTL-TCP server address, **port** to 1234, **frequency** to a known broadcast FM station, and **lights** to a list of LAN-enabled Govee device IP addresses.
+5. Start the app and open its sidebar entry.
+6. Verify the receiver is **streaming**, then explicitly click **Enable lights**.
+
+RTL-TCP accepts only one controlling client at a time. Close SDR++ or other SDR clients before starting Music Light Sync. There is no need to reboot Home Assistant.
+
+## Configuration
+
+```yaml
+sdr_host: 10.0.0.246
+sdr_port: 1234
+frequency_mhz: 104.3
+lights:
+  - 10.0.0.50
+  - 10.0.0.51
+```
+
+The addresses above are examples. Find the actual IP addresses of your Govee devices, ensure your specific models and firmware support **Govee LAN Control**, and enable LAN Control in the Govee app. Home Assistant being able to see a Govee light does **not** guarantee its local UDP protocol is available. Devices may not support whole-device LAN color changes.
+
+## Current features
+
+- RTL-TCP client, tuner frequency updates, reconnects and connection status.
+- WFM demodulation to PCM in memory, FFT-based bass/mid/treble and simple beat detection.
+- Home Assistant ingress dashboard for frequency, sensitivity, palette, and opt-in lighting.
+- Christmas/winter whole-device color palettes sent over Govee local UDP.
+- Configured device count and silence protection. No recordings or cloud audio services.
+- Safe startup: lights remain disabled until enabled manually.
+
+## Limitations
+
+- This is **not** a sequenced, per-song or per-LED synchronized show. It reacts to whatever radio audio is received.
+- No device auto-discovery, individual segments, scheduling, user-configurable latency compensation, microphone, or analog audio input yet.
+- Stop disables further color commands; it does not restore prior lighting scenes.
+- Radio reception and actual LAN Govee behavior must be verified on your hardware.
+- RTL-TCP sends unencrypted raw samples, so keep TCP port 1234 on a trusted local network.
+- The dashboard intentionally binds only inside the add-on container and is exposed through authenticated Home Assistant ingress, not a public host port.
+
+## Architecture
+
+```text
+FM transmitter/broadcast -> RTL-SDR -> RTL-TCP :1234
+                                      |
+                               Music Light Sync
+                           WFM audio -> FFT -> beats
+                                      |
+                          local UDP/4003 -> Govee lights
+```
+
+## Development
+
+```bash
+python -m pip install -r music_light_sync/requirements.txt pytest
+python -m pytest -q
+docker build -t music-light-sync ./music_light_sync
+```
+
+License: MIT. Contributions and hardware test reports welcome.
