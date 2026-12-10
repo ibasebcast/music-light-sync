@@ -45,4 +45,5 @@ class FmAnalyzer:
         for minimum, maximum in BANDS:
             selected = spectrum[(frequencies >= minimum) & (frequencies < maximum)]
             bands.append(float(np.sqrt(np.mean(selected * selected))) if selected.size else 0.0)
-        return {"rms": rms, "bass": bands[0], "mid": bands[1], "treble": bands[2]}
+        bins = [float(np.max(spectrum[(frequencies >= lo) & (frequencies < hi)], initial=0)) for lo, hi in zip(np.geomspace(40, 14000, 33)[:-1], np.geomspace(40, 14000, 33)[1:])]
+        return {"spectrum": bins, "rms": rms, "bass": bands[0], "mid": bands[1], "treble": bands[2]}

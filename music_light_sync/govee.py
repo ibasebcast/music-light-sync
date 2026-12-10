@@ -46,3 +46,25 @@ class GoveeController:
 
     def close(self):
         self.udp.close()
+
+def discover(timeout=3):
+    """Discover LAN devices using Govee's multicast scan protocol."""
+    import time
+    found = {}
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("", 4002))
+        sock.settimeout(0.3)
+        sock.sendto(b'{"msg":{"cmd":"scan","data":{"account_topic":"reserve"}}}', ("239.255.255.250", 4001))
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                raw, addr = sock.recvfrom(8192)
+                msg = json.loads(raw).get("msg", {})
+                if msg.get("cmd") == "scan":
+                    data = msg.get("data", {})
+                    ip = normalize_ips([addr[0]])[0]
+                    found[ip] = {"ip": ip, "sku": str(data.get("sku", "")), "device": str(data.get("device", ""))}
+            except (socket.timeout, ValueError, KeyError, IndexError, AttributeError):
+                continue
+    return list(found.values())

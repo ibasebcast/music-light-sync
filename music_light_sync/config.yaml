@@ -1,5 +1,5 @@
 name: Music Light Sync
-version: "0.1.0"
+version: "0.2.0"
 slug: music_light_sync
 description: Local FM music-reactive Govee lighting
 url: https://github.com/ibasebcast/music-light-sync
@@ -9,12 +9,13 @@ arch:
 startup: application
 boot: manual
 init: false
+host_network: true
 ingress: true
 ingress_port: 8099
 panel_title: Music Light Sync
 panel_icon: mdi:music-note
 options:
-  sdr_host: "10.0.0.246"
+  sdr_host: "homeassistant.local"
   sdr_port: 1234
   frequency_mhz: 104.3
   lights: []

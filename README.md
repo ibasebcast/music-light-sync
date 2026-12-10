@@ -66,3 +66,6 @@ docker build -t music-light-sync ./music_light_sync
 ```
 
 License: MIT. Contributions and hardware test reports welcome.
+
+## v0.2.0
+Adds multicast discovery, manual device selection, persistent settings, spectrum display, approximate BPM, three effects and adjustable output rate. Host networking is used for multicast; HTTP requests are restricted to the Supervisor ingress proxy. Device restoration, latency compensation and per-device effects remain pending. Brightness scales RGB values rather than issuing a separate brightness command.

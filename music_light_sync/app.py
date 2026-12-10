@@ -9,7 +9,7 @@ import time
 from flask import Flask, jsonify, render_template, request
 
 from audio import FmAnalyzer
-from govee import GoveeController, PALETTES
+from govee import GoveeController, PALETTES, discover, normalize_ips
 from radio import RtlTcp, validate_frequency
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -22,7 +22,8 @@ with open(OPTIONS_FILE, encoding="utf-8") as handle:
 # Validate configuration before the network worker starts.
 DEFAULT_FREQUENCY = validate_frequency(OPTIONS["frequency_mhz"])
 CONTROLLER = GoveeController(OPTIONS.get("lights", []))
-LOCK = threading.Lock()
+LOCK = threading.RLock()
+SETTINGS_PATH = "/data/music-settings.json"
 STATE = {
     "enabled": False,  # Never issue light commands automatically on startup.
     "frequency": DEFAULT_FREQUENCY,
@@ -37,8 +38,40 @@ STATE = {
     "beat": False,
     "beat_count": 0,
     "lights_count": len(CONTROLLER.addresses),
+    "effect": "beat", "refresh_rate": 5, "brightness": 100, "bpm": 0, "devices": CONTROLLER.addresses,
 }
 APP = Flask(__name__)
+try:
+    with open(SETTINGS_PATH, encoding="utf-8") as handle:
+        saved = json.load(handle)
+    for key in ("frequency", "sensitivity", "palette", "effect", "refresh_rate", "brightness"):
+        if key in saved:
+            STATE[key] = saved[key]
+    CONTROLLER.addresses = normalize_ips(saved.get("devices", CONTROLLER.addresses))
+    STATE.update(devices=CONTROLLER.addresses, lights_count=len(CONTROLLER.addresses))
+except (OSError, ValueError, TypeError):
+    pass
+
+@APP.before_request
+def ingress_only():
+    # Supervisor ingress proxy is the only permitted HTTP peer.
+    if request.remote_addr != "172.30.32.2":
+        return "", 403
+
+def persist():
+    with LOCK:
+        data = {key: STATE[key] for key in ("frequency", "sensitivity", "palette", "effect", "refresh_rate", "brightness", "devices")}
+        with open(SETTINGS_PATH + ".tmp", "w", encoding="utf-8") as handle:
+            json.dump(data, handle)
+        os.replace(SETTINGS_PATH + ".tmp", SETTINGS_PATH)
+
+@APP.get("/api/discover")
+def api_discover():
+    try:
+        return jsonify(devices=discover())
+    except OSError as exc:
+        return jsonify(error=str(exc)), 503
+
 
 
 def snapshot():
@@ -64,6 +97,7 @@ def receive_loop():
                 last_beat = 0.0
                 last_send = 0.0
                 palette_index = 0
+                intervals = []
                 update(status="streaming")
                 LOGGER.info("RTL-TCP connected to %s:%s", OPTIONS["sdr_host"], OPTIONS["sdr_port"])
                 last_reported_error = None
@@ -86,6 +120,10 @@ def receive_loop():
                         and now - last_beat > 0.23
                     )
                     if beat:
+                        if last_beat and 0.3 < now - last_beat < 1.5:
+                            intervals.append(now - last_beat)
+                            intervals = intervals[-8:]
+                            update(bpm=round(60 / (sum(intervals) / len(intervals))))
                         last_beat = now
                         palette_index += 1
 
@@ -96,11 +134,21 @@ def receive_loop():
 
                     # Lighting is disabled by default. Silence also disables output.
                     if (settings["enabled"] and CONTROLLER.addresses
-                            and features["rms"] > 0.002 and now - last_send >= 0.2):
+                            and features["rms"] > 0.002 and now - last_send >= 1 / settings["refresh_rate"]):
                         rgb = PALETTES[settings["palette"]][
                             palette_index % len(PALETTES[settings["palette"]])
                         ]
-                        CONTROLLER.send_color(rgb)
+                        if settings["effect"] == "frequency":
+                            rgb = PALETTES[settings["palette"]][max(range(3), key=lambda i: features[("bass","mid","treble")[i]])]
+                        elif settings["effect"] == "smooth":
+                            colors = PALETTES[settings["palette"]]
+                            phase = now / 2
+                            first = int(phase) % len(colors)
+                            rgb = tuple(int(a + (b-a)*(phase%1)) for a,b in zip(colors[first], colors[(first+1)%len(colors)]))
+                        rgb = tuple(int(v * settings["brightness"] / 100) for v in rgb)
+                        with LOCK:
+                            if STATE["enabled"]:
+                                CONTROLLER.send_color(rgb)
                         last_send = now
 
         except Exception as exc:
@@ -137,16 +185,33 @@ def api_settings():
             if data["palette"] not in PALETTES:
                 raise ValueError("Unknown palette")
             changes["palette"] = data["palette"]
+        if "devices" in data:
+            changes["devices"] = normalize_ips(data["devices"])
+            changes["lights_count"] = len(changes["devices"])
+        if "effect" in data:
+            if data["effect"] not in ("beat", "frequency", "smooth"):
+                raise ValueError("Unknown effect")
+            changes["effect"] = data["effect"]
+        for key, low, high in (("refresh_rate", 1, 10), ("brightness", 1, 100)):
+            if key in data:
+                value = int(data[key])
+                if not low <= value <= high:
+                    raise ValueError("Setting out of range: " + key)
+                changes[key] = value
         if "enabled" in data:
             if not isinstance(data["enabled"], bool):
                 raise ValueError("enabled must be true or false")
-            if data["enabled"] and not CONTROLLER.addresses:
+            if data["enabled"] and not changes.get("devices", CONTROLLER.addresses):
                 raise ValueError("Configure LAN-capable light IP addresses first")
             changes["enabled"] = data["enabled"]
     except (ValueError, TypeError, OverflowError) as exc:
         return jsonify(error=str(exc)), 400
 
-    update(**changes)
+    with LOCK:
+        if "devices" in changes:
+            CONTROLLER.addresses = changes["devices"]
+        update(**changes)
+        persist()
     LOGGER.info("Dashboard settings updated: %s", list(changes))
     return jsonify(snapshot())
 

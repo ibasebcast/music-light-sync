@@ -32,8 +32,8 @@ def test_lan_address_validation():
 def test_silent_iq_is_finite():
     analyzer = FmAnalyzer()
     features = analyzer.analyze(np.zeros(BLOCK_SAMPLES, dtype=np.complex64))
-    assert set(features) == {"rms", "bass", "mid", "treble"}
-    assert all(np.isfinite(value) for value in features.values())
+    assert set(features) == {"rms", "bass", "mid", "treble", "spectrum"}
+    assert all(np.all(np.isfinite(value)) for value in features.values())
     assert features["rms"] == 0.0
 
 
