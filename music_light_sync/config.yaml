@@ -1,5 +1,5 @@
 name: Music Light Sync
-version: "0.3.0"
+version: "0.4.0"
 slug: music_light_sync
 description: Local FM music-reactive Govee lighting
 url: https://github.com/ibasebcast/music-light-sync

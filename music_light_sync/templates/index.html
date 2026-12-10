@@ -28,7 +28,7 @@
 </head>
 <body>
   <h1>Music Light Sync</h1>
-  <p>FM receiver and local Govee reactive lighting, v0.3.0</p>
+  <p>FM receiver and local Govee reactive lighting, v0.4.0</p>
   <section>
     <h2>Receiver</h2>
     <strong id="status" aria-live="polite">Connecting...</strong>
@@ -47,9 +47,18 @@
     <p id="lighting-status">Lighting is disabled.</p>
     <button id="discover">Import Home Assistant lights</button><div id="devices"></div><label>Selected Home Assistant light entities</label><input id="entities"><button id="save-entities">Save HA lights</button><p id="light-error"></p><label>Selected IP addresses (comma separated)</label><input id="ips"><button id="save-devices">Save devices</button><br><button id="enable">Enable lights</button>
     <button id="disable" class="stop">Stop lights</button>
-    <p class="hint">Only whole-device colors are supported. Stop prevents additional commands, but does not restore previous scenes.</p>
+    <p class="hint">Segment control is experimental. Do not select the same light as an HA entity and segment device. Stop prevents additional commands, but does not restore previous scenes.</p>
   </section>
   <section>
+    <h2>Experimental segment control</h2>
+    <p>Enter the permanent lights LAN IP. Clear it to disable. Test with lights already on and synchronization stopped.</p>
+    <label>Segment device IP</label><input id="segip">
+    <label>Segment count (1–24)</label><input id="segcount" type="number" min="1" max="24" value="16">
+    <label>Segment effect</label><select id="segeffect"><option value="chase">Beat chase</option><option value="spectrum">Spectrum</option><option value="christmas">Christmas</option><option value="vu">VU meter</option><option value="burst">Center burst</option></select>
+    <label><input id="segreverse" type="checkbox" style="width:auto"> Reverse direction</label>
+    <button id="segsave">Save segment settings</button>
+    <div id="segmap"></div><p id="segnotice"></p>
+  </section><section>
     <h2>Live FM audio analysis</h2>
     <div class="stat">RMS: <strong id="rms">0</strong></div>
     <div class="stat">Beat count: <strong id="beat-count">0</strong></div>
@@ -106,6 +115,21 @@
         if(!data.devices.length && !(data.entities||[]).length) el("devices").textContent="No devices replied. Enter IPs manually.";
       } catch(e){el("notice").textContent=e.message;}
     };
+    function segmentMap(count){
+      el("segmap").replaceChildren();
+      for(let i=1;i<=count;i++){
+        const b=document.createElement("button"); b.textContent=i;
+        b.onclick=async()=>{try{
+          const r=await fetch("api/segment-test",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({index:i})});
+          const d=await r.json(); el("segnotice").textContent=d.message||d.error;
+        }catch(e){el("segnotice").textContent=e.message;}};
+        el("segmap").append(b);
+      }
+    }
+    el("segsave").onclick=async()=>{try{
+      const s=await post({segments:{ip:el("segip").value.trim(),count:Number(el("segcount").value),effect:el("segeffect").value,reverse:el("segreverse").checked}});
+      segmentMap(s.segments.count);el("segnotice").textContent="Saved. Click a section to test.";
+    }catch(e){el("segnotice").textContent=e.message;}};
     let initialized=false;
     async function poll() {
       try {
@@ -114,6 +138,7 @@
         const state = await response.json();
         if(!initialized){
           for(const key of ["frequency","sensitivity","palette","effect","refresh_rate","brightness"]) el(key).value=state[key];
+          el("segip").value=state.segments.ip;el("segcount").value=state.segments.count;el("segeffect").value=state.segments.effect;el("segreverse").checked=state.segments.reverse;segmentMap(state.segments.count);
           el("ips").value=state.devices.join(", "); el("entities").value=state.entities.join(", "); initialized=true;
         }
         el("bpm").textContent=state.bpm; el("light-count").textContent=state.lights_count; el("light-error").textContent=state.light_error||"";

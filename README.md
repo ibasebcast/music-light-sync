@@ -72,3 +72,6 @@ Adds multicast discovery, manual device selection, persistent settings, spectrum
 
 ## v0.3.0
 Import RGB-capable Home Assistant light entities via Supervisor API instead of competing for UDP 4002. Select and save entities in the dashboard. Direct UDP remains available by manual IP. Avoid selecting the same physical light through both methods. HA commands are asynchronous and limited to one outstanding request. State restoration and per-device timing remain pending.
+
+## v0.4.0 experimental segments
+Configure a private LAN IP and 1–24 zones, then test each numbered zone while sync is stopped and the light is on. Uses undocumented ptReal masked RGB frames; H705A compatibility is unverified. No acknowledgments or automatic fallback on ignored packets; clear segment IP to revert. Do not select the same physical light through HA. Test changes colors and does not restore prior scenes.

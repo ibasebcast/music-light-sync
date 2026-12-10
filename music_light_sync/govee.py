@@ -29,7 +29,7 @@ class GoveeController:
         self.addresses = normalize_ips(addresses)
         self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
-    def send_color(self, rgb):
+    def send_color(self, rgb, exclude=None):
         """Govee LAN colorwc payload. Not all models implement this API."""
         red, green, blue = (int(channel) for channel in rgb)
         payload = json.dumps({
@@ -42,7 +42,8 @@ class GoveeController:
             }
         }).encode("utf-8")
         for ip in self.addresses:
-            self.udp.sendto(payload, (ip, 4003))
+            if ip != exclude:
+                self.udp.sendto(payload, (ip, 4003))
 
     def close(self):
         self.udp.close()

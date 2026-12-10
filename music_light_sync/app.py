@@ -13,6 +13,7 @@ from flask import Flask, jsonify, render_template, request
 
 from audio import FmAnalyzer
 from govee import GoveeController, PALETTES, discover, normalize_ips
+from segments import validate_segments, packet, render
 from radio import RtlTcp, validate_frequency
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -28,6 +29,7 @@ CONTROLLER = GoveeController(OPTIONS.get("lights", []))
 LOCK = threading.RLock()
 SETTINGS_PATH = "/data/music-settings.json"
 STATE = {
+    "segments": validate_segments({}),
     "enabled": False,  # Never issue light commands automatically on startup.
     "frequency": DEFAULT_FREQUENCY,
     "sensitivity": 1.0,
@@ -80,6 +82,7 @@ try:
     for key in ("frequency", "sensitivity", "palette", "effect", "refresh_rate", "brightness"):
         if key in saved:
             STATE[key] = saved[key]
+    STATE["segments"] = validate_segments(saved.get("segments", {}))
     CONTROLLER.addresses = normalize_ips(saved.get("devices", CONTROLLER.addresses))
     STATE.update(devices=CONTROLLER.addresses, entities=validate_entities(saved.get("entities", [])), lights_count=len(CONTROLLER.addresses)+len(saved.get("entities", [])))
 except (OSError, ValueError, TypeError):
@@ -93,7 +96,7 @@ def ingress_only():
 
 def persist():
     with LOCK:
-        data = {key: STATE[key] for key in ("frequency", "sensitivity", "palette", "effect", "refresh_rate", "brightness", "devices", "entities")}
+        data = {key: STATE[key] for key in ("frequency", "sensitivity", "palette", "effect", "refresh_rate", "brightness", "devices", "entities", "segments")}
         with open(SETTINGS_PATH + ".tmp", "w", encoding="utf-8") as handle:
             json.dump(data, handle)
         os.replace(SETTINGS_PATH + ".tmp", SETTINGS_PATH)
@@ -167,7 +170,7 @@ def receive_loop():
                             STATE["beat_count"] += 1
 
                     # Lighting is disabled by default. Silence also disables output.
-                    if (settings["enabled"] and (CONTROLLER.addresses or settings["entities"])
+                    if (settings["enabled"] and (CONTROLLER.addresses or settings["entities"] or settings["segments"]["ip"])
                             and features["rms"] > 0.002 and now - last_send >= 1 / settings["refresh_rate"]):
                         rgb = PALETTES[settings["palette"]][
                             palette_index % len(PALETTES[settings["palette"]])
@@ -182,7 +185,10 @@ def receive_loop():
                         rgb = tuple(int(v * settings["brightness"] / 100) for v in rgb)
                         with LOCK:
                             if STATE["enabled"]:
-                                CONTROLLER.send_color(rgb)
+                                CONTROLLER.send_color(rgb, exclude=settings["segments"]["ip"])
+                                if settings["segments"]["ip"]:
+                                    colors = render(settings["segments"], features, PALETTES[settings["palette"]], palette_index, settings["brightness"])
+                                    CONTROLLER.udp.sendto(packet(colors), (settings["segments"]["ip"], 4003))
                                 if settings["entities"] and (HA_PENDING is None or HA_PENDING.done()):
                                     HA_PENDING = HA_POOL.submit(send_ha, settings["entities"], rgb)
                         last_send = now
@@ -197,6 +203,27 @@ def receive_loop():
             )
             time.sleep(3)
 
+
+@APP.post("/api/segment-test")
+def segment_test():
+    try:
+        with LOCK:
+            if STATE["enabled"]:
+                raise ValueError("Stop synchronization before testing")
+            config = STATE["segments"]
+            if not config["ip"]:
+                raise ValueError("Save a segment IP first")
+            index = int(request.get_json()["index"])
+            if not 1 <= index <= config["count"]:
+                raise ValueError("Segment out of range")
+            colors = [(0, 0, 0)] * config["count"]
+            colors[index - 1] = (255, 0, 0)
+            if config["reverse"]:
+                colors.reverse()
+            CONTROLLER.udp.sendto(packet(colors), (config["ip"], 4003))
+        return jsonify(message="Test sent; visually confirm the selected section is red.")
+    except (ValueError, TypeError, KeyError, OSError) as exc:
+        return jsonify(error=str(exc)), 400
 
 @APP.get("/api/status")
 def api_status():
@@ -221,6 +248,8 @@ def api_settings():
             if data["palette"] not in PALETTES:
                 raise ValueError("Unknown palette")
             changes["palette"] = data["palette"]
+        if "segments" in data:
+            changes["segments"] = validate_segments(data["segments"])
         if "entities" in data:
             changes["entities"] = validate_entities(data["entities"])
         if "devices" in data:
@@ -239,7 +268,7 @@ def api_settings():
         if "enabled" in data:
             if not isinstance(data["enabled"], bool):
                 raise ValueError("enabled must be true or false")
-            if data["enabled"] and not (changes.get("devices", CONTROLLER.addresses) or changes.get("entities", STATE["entities"])):
+            if data["enabled"] and not (changes.get("devices", CONTROLLER.addresses) or changes.get("entities", STATE["entities"]) or changes.get("segments", STATE["segments"])["ip"]):
                 raise ValueError("Configure LAN-capable light IP addresses first")
             changes["enabled"] = data["enabled"]
     except (ValueError, TypeError, OverflowError) as exc:
@@ -249,7 +278,7 @@ def api_settings():
         if "devices" in changes:
             CONTROLLER.addresses = changes["devices"]
         update(**changes)
-        STATE["lights_count"] = len(CONTROLLER.addresses) + len(STATE["entities"])
+        STATE["lights_count"] = len(set(CONTROLLER.addresses) | ({STATE["segments"]["ip"]} if STATE["segments"]["ip"] else set())) + len(STATE["entities"])
         persist()
     LOGGER.info("Dashboard settings updated: %s", list(changes))
     return jsonify(snapshot())
