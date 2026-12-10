@@ -1,0 +1,26 @@
+name: Music Light Sync
+version: "0.1.0"
+slug: music_light_sync
+description: Local FM music-reactive Govee lighting
+url: https://github.com/ibasebcast/music-light-sync
+arch:
+  - amd64
+  - aarch64
+startup: application
+boot: manual
+init: false
+ingress: true
+ingress_port: 8099
+panel_title: Music Light Sync
+panel_icon: mdi:music-note
+options:
+  sdr_host: "10.0.0.246"
+  sdr_port: 1234
+  frequency_mhz: 104.3
+  lights: []
+schema:
+  sdr_host: str
+  sdr_port: port
+  frequency_mhz: float(87.5,108)
+  lights:
+    - str

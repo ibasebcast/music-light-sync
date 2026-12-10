@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Music Light Sync</title>
+  <style>
+    :root{font-family:system-ui,sans-serif;color-scheme:dark}
+    *{box-sizing:border-box}
+    body{background:#101821;color:#f1f5f9;max-width:760px;padding:22px;margin:auto}
+    h1{font-size:1.65rem;margin:0 0 6px}
+    h2{font-size:1.06rem;margin-top:0}
+    p,.hint{color:#b9c8d6}
+    section{background:#1c2936;border:1px solid #324354;border-radius:14px;margin:18px 0;padding:20px}
+    label{display:block;font-size:.88rem;color:#c4d0da;margin:14px 0 5px}
+    input,select,button{font:inherit;border-radius:8px;padding:10px}
+    input,select{width:100%;background:#101c27;color:#f8fafc;border:1px solid #45596c}
+    button{background:#3c7195;color:#fff;border:0;cursor:pointer;margin:12px 6px 0 0}
+    button:hover{background:#4d89b3}
+    button.stop{background:#793a3a}
+    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:14px}
+    .meter{height:13px;background:#0c1620;overflow:hidden;border-radius:12px;margin:8px 0 14px}
+    .fill{height:100%;width:0;background:linear-gradient(90deg,#40b7ff,#6af9ba);transition:width .18s}
+    #error{color:#ffb7ae}
+    #notice{min-height:1.3em;color:#ffdf7d}
+    .stat{display:inline-block;margin-right:18px}
+  </style>
+</head>
+<body>
+  <h1>Music Light Sync</h1>
+  <p>FM receiver and local Govee reactive lighting, prototype v0.1.0</p>
+  <section>
+    <h2>Receiver</h2>
+    <strong id="status" aria-live="polite">Connecting...</strong>
+    <p id="error"></p>
+    <div class="grid">
+      <div><label for="frequency">FM frequency (MHz)</label><input id="frequency" type="number" min="87.5" max="108" step="0.1" value="{{ frequency }}"></div>
+      <div><label for="sensitivity">Beat sensitivity</label><input id="sensitivity" type="number" min="0.2" max="4" step="0.1" value="1"></div>
+      <div><label for="palette">Color palette</label><select id="palette"><option value="christmas">Christmas</option><option value="winter">Winter</option></select></div>
+    </div>
+    <button id="apply">Apply settings</button>
+    <p id="notice" role="status"></p>
+  </section>
+  <section>
+    <h2>Lighting</h2>
+    <p>Configured LAN light addresses: <strong>{{ lights_count }}</strong></p>
+    <p id="lighting-status">Lighting is disabled.</p>
+    <button id="enable">Enable lights</button>
+    <button id="disable" class="stop">Stop lights</button>
+    <p class="hint">Only whole-device colors are supported. Stop prevents additional commands, but does not restore previous scenes.</p>
+  </section>
+  <section>
+    <h2>Live FM audio analysis</h2>
+    <div class="stat">RMS: <strong id="rms">0</strong></div>
+    <div class="stat">Beat count: <strong id="beat-count">0</strong></div>
+    <div class="stat" id="beat">Listening</div>
+    <label>Bass</label><div class="meter"><div id="bass" class="fill"></div></div>
+    <label>Midrange</label><div class="meter"><div id="mid" class="fill"></div></div>
+    <label>Treble</label><div class="meter"><div id="treble" class="fill"></div></div>
+    <p class="hint">Bars have automatic logarithmic scaling. They represent detected spectral energy, not calibrated sound pressure.</p>
+  </section>
+  <script>
+    const el = (id) => document.getElementById(id);
+    async function post(settings) {
+      const response = await fetch("api/settings", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(settings)
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || "Settings rejected");
+      return body;
+    }
+    async function apply(settings) {
+      try {
+        await post(settings);
+        el("notice").textContent = "Settings saved.";
+      } catch(error) {
+        el("notice").textContent = error.message;
+      }
+    }
+    el("apply").addEventListener("click", () => apply({
+      frequency: Number(el("frequency").value),
+      sensitivity: Number(el("sensitivity").value),
+      palette: el("palette").value
+    }));
+    el("enable").addEventListener("click", () => apply({enabled:true}));
+    el("disable").addEventListener("click", () => apply({enabled:false}));
+    async function poll() {
+      try {
+        const response = await fetch("api/status", {cache:"no-store"});
+        if (!response.ok) throw new Error("Status unavailable");
+        const state = await response.json();
+        el("status").textContent = state.status;
+        el("error").textContent = state.error;
+        el("lighting-status").textContent = state.enabled ? "Lighting ENABLED" : "Lighting disabled";
+        el("rms").textContent = Number(state.rms).toFixed(4);
+        el("beat-count").textContent = state.beat_count;
+        el("beat").textContent = state.beat ? "BEAT!" : "Listening";
+        for (const band of ["bass","mid","treble"]) {
+          const value = Math.max(0, Number(state[band]));
+          const percent = Math.min(100, 18*Math.log1p(value*30000));
+          el(band).style.width = percent + "%";
+        }
+      } catch(error) {
+        el("status").textContent = "Disconnected";
+        el("error").textContent = error.message;
+      }
+    }
+    poll();
+    setInterval(poll, 250);
+  </script>
+</body>
+</html>
