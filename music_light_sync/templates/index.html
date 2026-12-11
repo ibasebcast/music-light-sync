@@ -28,9 +28,9 @@
 </head>
 <body>
   <h1>Music Light Sync</h1>
-  <p>FM receiver and local Govee reactive lighting, v0.4.1</p>
+  <p>FM receiver and local Govee reactive lighting, v0.5.0</p>
   <section>
-    <h2>Receiver</h2>
+    <h2>Receiver</h2><button id="listen">Listen live</button><button id="listen-stop" class="stop">Stop listening</button><label>Monitor volume</label><input id="volume" type="range" min="0" max="1" step=".05" value=".5"><p id="listen-status">Monitor off</p>
     <strong id="status" aria-live="polite">Connecting...</strong>
     <p id="error"></p>
     <div class="grid">
@@ -54,8 +54,8 @@
     <p>Enter the permanent lights LAN IP. Clear it to disable. Test with lights already on and synchronization stopped.</p>
     <label>Segment device IP</label><input id="segip">
     <label>Segment count (1–24)</label><input id="segcount" type="number" min="1" max="24" value="16">
-    <label>Segment effect</label><select id="segeffect"><option value="chase">Beat chase</option><option value="spectrum">Spectrum</option><option value="christmas">Christmas</option><option value="vu">VU meter</option><option value="burst">Center burst</option></select>
-    <label><input id="segreverse" type="checkbox" style="width:auto"> Reverse direction</label>
+    <label>Segment effect</label><select id="segeffect"><option value="chase">Beat chase</option><option value="spectrum">Spectrum</option><option value="christmas">Christmas</option><option value="vu">VU meter</option><option value="burst">Center burst</option><option value="wave">Color wave</option><option value="candy">Candy cane</option><option value="comet">Comet trail</option><option value="pingpong">Ping pong</option><option value="aurora">Northern lights</option><option value="snow">Snowfall</option><option value="sparkle">Sparkle</option><option value="split">Split beat</option><option value="ripple">Ripple</option><option value="pulse">Pulse</option><option value="rainbow">Rainbow flow</option><option value="fire">Firelight</option></select>
+    <label>Animation speed</label><input id="segspeed" type="number" min=".25" max="4" step=".25" value="1"><label><input id="segreverse" type="checkbox" style="width:auto"> Reverse direction</label>
     <button id="segsave">Save segment settings</button>
     <div id="segmap"></div><p id="segnotice"></p>
   </section><section>
@@ -127,9 +127,43 @@
       }
     }
     el("segsave").onclick=async()=>{try{
-      const s=await post({segments:{ip:el("segip").value.trim(),count:Number(el("segcount").value),effect:el("segeffect").value,reverse:el("segreverse").checked}});
+      const s=await post({segments:{ip:el("segip").value.trim(),count:Number(el("segcount").value),effect:el("segeffect").value,reverse:el("segreverse").checked,speed:Number(el("segspeed").value)}});
       segmentMap(s.segments.count);el("segnotice").textContent="Saved. Click a section to test.";
     }catch(e){el("segnotice").textContent=e.message;}};
+    let monitor=null;
+    async function stopMonitor(){
+      const m=monitor; monitor=null;
+      if(m){m.abort.abort();await m.ctx.close();}
+      el("listen-status").textContent="Monitor off";
+    }
+    el("listen-stop").onclick=stopMonitor;
+    el("volume").oninput=()=>{if(monitor)monitor.gain.gain.value=Number(el("volume").value);};
+    el("listen").onclick=async()=>{
+      if(monitor)return;
+      const ctx=new (window.AudioContext||window.webkitAudioContext)();
+      const gain=ctx.createGain();gain.gain.value=Number(el("volume").value);gain.connect(ctx.destination);
+      const m={ctx,gain,abort:new AbortController()};monitor=m;
+      let after=-1,next=0;
+      try{
+        await ctx.resume();
+        while(monitor===m){
+          const r=await fetch("api/listen?after="+after,{cache:"no-store",signal:m.abort.signal});
+          if(!r.ok)throw Error("Audio monitor unavailable");
+          after=Number(r.headers.get("X-Audio-Sequence"));
+          const rate=Number(r.headers.get("X-Audio-Rate"))||32000;
+          const bytes=await r.arrayBuffer();
+          if(monitor!==m)break;
+          if(!bytes.byteLength){el("listen-status").textContent="Waiting for FM audio";continue;}
+          const pcm=new DataView(bytes);
+          const b=ctx.createBuffer(1,bytes.byteLength/2,rate),out=b.getChannelData(0);
+          for(let i=0;i<out.length;i++)out[i]=pcm.getInt16(i*2,true)/32768;
+          if(next<ctx.currentTime||next>ctx.currentTime+1.5)next=ctx.currentTime+.15;
+          const src=ctx.createBufferSource();src.buffer=b;src.connect(gain);src.start(next);next+=b.duration;
+          el("listen-status").textContent="Listening live (mono)";
+        }
+      }catch(e){if(monitor===m){await stopMonitor();el("listen-status").textContent=e.message;}}
+    };
+    window.addEventListener("pagehide",()=>{if(monitor){monitor.abort.abort();monitor.ctx.close();monitor=null;}});
     let initialized=false;
     async function poll() {
       try {
@@ -138,7 +172,7 @@
         const state = await response.json();
         if(!initialized){
           for(const key of ["frequency","sensitivity","palette","effect","refresh_rate","brightness"]) el(key).value=state[key];
-          el("segip").value=state.segments.ip;el("segcount").value=state.segments.count;el("segeffect").value=state.segments.effect;el("segreverse").checked=state.segments.reverse;segmentMap(state.segments.count);
+          el("segip").value=state.segments.ip;el("segcount").value=state.segments.count;el("segeffect").value=state.segments.effect;el("segreverse").checked=state.segments.reverse;el("segspeed").value=state.segments.speed||1;segmentMap(state.segments.count);
           el("ips").value=state.devices.join(", "); el("entities").value=state.entities.join(", "); initialized=true;
         }
         el("bpm").textContent=state.bpm; el("light-count").textContent=state.lights_count; el("light-error").textContent=state.light_error||"";

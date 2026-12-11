@@ -18,6 +18,11 @@ class FmAnalyzer:
         self.audio_sos = signal.butter(5, 14_000, fs=SAMPLE_RATE, output="sos")
         self.audio_state = np.zeros((len(self.audio_sos), 2))
         self.previous_iq = None
+        self.monitor_pcm = b""
+        alpha = np.exp(-1 / (AUDIO_RATE * 75e-6))
+        self.monitor_b = [1-alpha]
+        self.monitor_a = [1, -alpha]
+        self.monitor_state = np.zeros(1)
 
     def analyze(self, iq):
         """Return audio features. We do not play or persist PCM."""
@@ -36,6 +41,8 @@ class FmAnalyzer:
         )
         pcm = pcm[::DECIMATION]
         pcm -= np.mean(pcm)
+        monitor, self.monitor_state = signal.lfilter(self.monitor_b, self.monitor_a, pcm, zi=self.monitor_state)
+        self.monitor_pcm = np.clip(monitor * 2.5, -1, 1).__mul__(32767).astype("<i2").tobytes()
         rms = float(np.sqrt(np.mean(pcm * pcm)))
 
         windowed = pcm * np.hanning(len(pcm))

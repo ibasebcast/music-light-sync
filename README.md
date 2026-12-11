@@ -78,3 +78,6 @@ Configure a private LAN IP and 1–24 zones, then test each numbered zone while 
 
 ## v0.4.1
 Fix missing segments.py in Docker image; package all top-level Python modules and smoke-test the actual built image in CI.
+
+## v0.5.0
+Adds twelve segment animations, speed adjustment, and an ingress-only live mono FM monitor with US de-emphasis and volume control. Audio is held briefly in memory, not recorded; listening shares the existing SDR receiver. Browser playback requires a user click. New effects and browser playback require live verification.

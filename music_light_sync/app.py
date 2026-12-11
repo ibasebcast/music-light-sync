@@ -9,9 +9,10 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 import time
 
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, jsonify, render_template, request, Response
 
-from audio import FmAnalyzer
+from audio import FmAnalyzer, AUDIO_RATE
+from monitor import Monitor
 from govee import GoveeController, PALETTES, discover, normalize_ips
 from segments import validate_segments, packet, render
 from radio import RtlTcp, validate_frequency
@@ -46,6 +47,8 @@ STATE = {
     "entities": [], "effect": "beat", "refresh_rate": 5, "brightness": 100, "bpm": 0, "devices": CONTROLLER.addresses,
 }
 APP = Flask(__name__)
+MONITOR = Monitor()
+logging.getLogger('werkzeug').setLevel(logging.WARNING)
 
 def validate_entities(values):
     if not isinstance(values, list) or any(not isinstance(v, str) or not re.fullmatch(r"light\.[a-z0-9_]+", v) for v in values):
@@ -146,6 +149,7 @@ def receive_loop():
                         analyzer = FmAnalyzer()  # Reset DSP state on retuning.
                         average_bass = 0.0
                     features = analyzer.analyze(receiver.samples())
+                    MONITOR.publish(analyzer.monitor_pcm)
                     now = time.monotonic()
 
                     bass = features["bass"]
@@ -164,6 +168,7 @@ def receive_loop():
                         last_beat = now
                         palette_index += 1
 
+                    features["beat_age"] = now - last_beat if last_beat else 1
                     update(**features, beat=beat)
                     if beat:
                         with LOCK:
@@ -187,7 +192,7 @@ def receive_loop():
                             if STATE["enabled"]:
                                 CONTROLLER.send_color(rgb, exclude=settings["segments"]["ip"])
                                 if settings["segments"]["ip"]:
-                                    colors = render(settings["segments"], features, PALETTES[settings["palette"]], palette_index, settings["brightness"])
+                                    colors = render(settings["segments"], features, PALETTES[settings["palette"]], palette_index, settings["brightness"], elapsed=now)
                                     CONTROLLER.udp.sendto(packet(colors), (settings["segments"]["ip"], 4003))
                                 if settings["entities"] and (HA_PENDING is None or HA_PENDING.done()):
                                     HA_PENDING = HA_POOL.submit(send_ha, settings["entities"], rgb)
@@ -224,6 +229,17 @@ def segment_test():
         return jsonify(message="Test sent; visually confirm the selected section is red.")
     except (ValueError, TypeError, KeyError, OSError) as exc:
         return jsonify(error=str(exc)), 400
+
+@APP.get("/api/listen")
+def listen():
+    try:
+        after = int(request.args.get("after", "-1"))
+    except ValueError:
+        return "", 400
+    seq, pcm = MONITOR.read(after)
+    return Response(pcm, mimetype="application/octet-stream", headers={
+        "X-Audio-Sequence": str(seq), "X-Audio-Rate": str(AUDIO_RATE),
+        "Cache-Control": "no-store"})
 
 @APP.get("/api/status")
 def api_status():
