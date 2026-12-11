@@ -75,3 +75,6 @@ Import RGB-capable Home Assistant light entities via Supervisor API instead of c
 
 ## v0.4.0 experimental segments
 Configure a private LAN IP and 1–24 zones, then test each numbered zone while sync is stopped and the light is on. Uses undocumented ptReal masked RGB frames; H705A compatibility is unverified. No acknowledgments or automatic fallback on ignored packets; clear segment IP to revert. Do not select the same physical light through HA. Test changes colors and does not restore prior scenes.
+
+## v0.4.1
+Fix missing segments.py in Docker image; package all top-level Python modules and smoke-test the actual built image in CI.

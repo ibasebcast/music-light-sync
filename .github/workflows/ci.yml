@@ -17,3 +17,7 @@ jobs:
       - run: python -m pytest -q
       - run: python -m compileall -q music_light_sync
       - run: docker build -t music-light-sync:test ./music_light_sync
+      - name: Smoke test packaged application
+        run: |
+          printf '%s' '{"frequency_mhz":104.3,"sdr_host":"localhost","sdr_port":1234,"lights":[]}' > "$RUNNER_TEMP/music-options.json"
+          docker run --rm -e OPTIONS_FILE=/tmp/options.json -v "$RUNNER_TEMP/music-options.json:/tmp/options.json:ro" music-light-sync:test python -c 'import app; assert app.snapshot()["segments"]["count"] == 16; assert app.APP.test_client().get("/api/status", environ_base={"REMOTE_ADDR":"172.30.32.2"}).status_code == 200'
