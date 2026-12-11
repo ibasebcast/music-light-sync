@@ -81,3 +81,6 @@ Fix missing segments.py in Docker image; package all top-level Python modules an
 
 ## v0.5.0
 Adds twelve segment animations, speed adjustment, and an ingress-only live mono FM monitor with US de-emphasis and volume control. Audio is held briefly in memory, not recorded; listening shares the existing SDR receiver. Browser playback requires a user click. New effects and browser playback require live verification.
+
+## v0.6.0
+Optional instrument-reactive segment routing with six activity estimates, per-route sensitivity, RGB color, enable and segment range. Classic effects remain default. These are spectral/transient estimates, not separated stems; guitar and vocals overlap. Whole-device lights retain classic control. Save mode to switch without deleting routes.

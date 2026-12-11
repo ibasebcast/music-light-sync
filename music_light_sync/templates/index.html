@@ -28,7 +28,7 @@
 </head>
 <body>
   <h1>Music Light Sync</h1>
-  <p>FM receiver and local Govee reactive lighting, v0.5.0</p>
+  <p>FM receiver and local Govee reactive lighting, v0.6.0</p>
   <section>
     <h2>Receiver</h2><button id="listen">Listen live</button><button id="listen-stop" class="stop">Stop listening</button><label>Monitor volume</label><input id="volume" type="range" min="0" max="1" step=".05" value=".5"><p id="listen-status">Monitor off</p>
     <strong id="status" aria-live="polite">Connecting...</strong>
@@ -50,7 +50,10 @@
     <p class="hint">Segment control is experimental. Do not select the same light as an HA entity and segment device. Stop prevents additional commands, but does not restore previous scenes.</p>
   </section>
   <section>
-    <h2>Experimental segment control</h2>
+    <h2>Segment control</h2>
+<label>Music mode</label><select id="musicmode"><option value="classic">Classic effects</option><option value="instrument">Instrument reactive (estimated)</option></select>
+<div id="instrumentpanel"><p>Assign instrument activity to numbered roofline sections. Overlapping zones blend by maximum RGB channel. Whole-device lights retain classic effects.</p><div id="instrumentroutes"></div></div>
+<button id="musicsave">Save music mode and routing</button><p id="musicnotice"></p>
     <p>Enter the permanent lights LAN IP. Clear it to disable. Test with lights already on and synchronization stopped.</p>
     <label>Segment device IP</label><input id="segip">
     <label>Segment count (1–24)</label><input id="segcount" type="number" min="1" max="24" value="16">
@@ -164,6 +167,30 @@
       }catch(e){if(monitor===m){await stopMonitor();el("listen-status").textContent=e.message;}}
     };
     window.addEventListener("pagehide",()=>{if(monitor){monitor.abort.abort();monitor.ctx.close();monitor=null;}});
+    const instrumentNames={kick:"Kick drum",snare:"Snare drum",bass:"Bass guitar",guitar:"Guitar / harmonic mids",vocals:"Vocals / harmonic mids",bells:"Bells / hi-hats"};
+    function buildRoutes(music){
+      el("musicmode").value=music.mode;
+      el("instrumentroutes").replaceChildren();
+      for(const [name,row] of Object.entries(music.routes)){
+        const div=document.createElement("section");
+        div.innerHTML='<strong>'+instrumentNames[name]+'</strong><div class="meter"><div class="fill" id="level-'+name+'"></div></div><label>Enabled <input style="width:auto" type="checkbox" id="on-'+name+'"></label><div class="grid"><div><label>First segment</label><input type="number" min="1" max="24" id="start-'+name+'"></div><div><label>Last segment</label><input type="number" min="1" max="24" id="end-'+name+'"></div><div><label>Sensitivity</label><input type="number" min=".1" max="4" step=".1" id="sens-'+name+'"></div><div><label>Color</label><input type="color" id="color-'+name+'"></div></div>';
+        el("instrumentroutes").append(div);
+        el("on-"+name).checked=row.enabled;el("start-"+name).value=row.start;el("end-"+name).value=row.end;el("sens-"+name).value=row.sensitivity;
+        el("color-"+name).value="#"+row.color.map(v=>v.toString(16).padStart(2,"0")).join("");
+      }
+      el("instrumentpanel").hidden=music.mode!=="instrument";
+    }
+    el("musicmode").onchange=()=>{el("instrumentpanel").hidden=el("musicmode").value!=="instrument";};
+    el("musicsave").onclick=async()=>{
+      try{
+        const routes={};
+        for(const name of Object.keys(instrumentNames)){
+          routes[name]={enabled:el("on-"+name).checked,start:Number(el("start-"+name).value),end:Number(el("end-"+name).value),sensitivity:Number(el("sens-"+name).value),color:el("color-"+name).value.slice(1).match(/../g).map(v=>parseInt(v,16))};
+        }
+        await post({music:{mode:el("musicmode").value,routes}});
+        el("musicnotice").textContent="Music mode saved.";
+      }catch(e){el("musicnotice").textContent=e.message;}
+    };
     let initialized=false;
     async function poll() {
       try {
@@ -171,10 +198,12 @@
         if (!response.ok) throw new Error("Status unavailable");
         const state = await response.json();
         if(!initialized){
+          buildRoutes(state.music);
           for(const key of ["frequency","sensitivity","palette","effect","refresh_rate","brightness"]) el(key).value=state[key];
           el("segip").value=state.segments.ip;el("segcount").value=state.segments.count;el("segeffect").value=state.segments.effect;el("segreverse").checked=state.segments.reverse;el("segspeed").value=state.segments.speed||1;segmentMap(state.segments.count);
           el("ips").value=state.devices.join(", "); el("entities").value=state.entities.join(", "); initialized=true;
         }
+        for(const [name,level] of Object.entries(state.instrument_levels||{})){const meter=el("level-"+name);if(meter)meter.style.width=(level*100)+"%";}
         el("bpm").textContent=state.bpm; el("light-count").textContent=state.lights_count; el("light-error").textContent=state.light_error||"";
         const canvas=el("spectrum"), ctx=canvas.getContext("2d");
         ctx.clearRect(0,0,canvas.width,canvas.height);

@@ -13,6 +13,7 @@ from flask import Flask, jsonify, render_template, request, Response
 
 from audio import FmAnalyzer, AUDIO_RATE
 from monitor import Monitor
+from instruments import Detector, validate as validate_music, render_routes
 from govee import GoveeController, PALETTES, discover, normalize_ips
 from segments import validate_segments, packet, render
 from radio import RtlTcp, validate_frequency
@@ -31,6 +32,8 @@ LOCK = threading.RLock()
 SETTINGS_PATH = "/data/music-settings.json"
 STATE = {
     "segments": validate_segments({}),
+    "music": validate_music({}),
+    "instrument_levels": {},
     "enabled": False,  # Never issue light commands automatically on startup.
     "frequency": DEFAULT_FREQUENCY,
     "sensitivity": 1.0,
@@ -86,6 +89,7 @@ try:
         if key in saved:
             STATE[key] = saved[key]
     STATE["segments"] = validate_segments(saved.get("segments", {}))
+    STATE["music"] = validate_music(saved.get("music", {}))
     CONTROLLER.addresses = normalize_ips(saved.get("devices", CONTROLLER.addresses))
     STATE.update(devices=CONTROLLER.addresses, entities=validate_entities(saved.get("entities", [])), lights_count=len(CONTROLLER.addresses)+len(saved.get("entities", [])))
 except (OSError, ValueError, TypeError):
@@ -99,7 +103,7 @@ def ingress_only():
 
 def persist():
     with LOCK:
-        data = {key: STATE[key] for key in ("frequency", "sensitivity", "palette", "effect", "refresh_rate", "brightness", "devices", "entities", "segments")}
+        data = {key: STATE[key] for key in ("frequency", "sensitivity", "palette", "effect", "refresh_rate", "brightness", "devices", "entities", "segments", "music")}
         with open(SETTINGS_PATH + ".tmp", "w", encoding="utf-8") as handle:
             json.dump(data, handle)
         os.replace(SETTINGS_PATH + ".tmp", SETTINGS_PATH)
@@ -131,6 +135,7 @@ def receive_loop():
         try:
             update(status="connecting", error="")
             with RtlTcp(OPTIONS["sdr_host"], OPTIONS["sdr_port"]) as receiver:
+                detector = Detector()
                 analyzer = FmAnalyzer()
                 tuned = None
                 average_bass = 0.0
@@ -147,6 +152,7 @@ def receive_loop():
                         receiver.tune(settings["frequency"])
                         tuned = settings["frequency"]
                         analyzer = FmAnalyzer()  # Reset DSP state on retuning.
+                        detector = Detector()
                         average_bass = 0.0
                     features = analyzer.analyze(receiver.samples())
                     MONITOR.publish(analyzer.monitor_pcm)
@@ -169,7 +175,8 @@ def receive_loop():
                         palette_index += 1
 
                     features["beat_age"] = now - last_beat if last_beat else 1
-                    update(**features, beat=beat)
+                    levels = detector.analyze(features)
+                    update(**features, beat=beat, instrument_levels=levels)
                     if beat:
                         with LOCK:
                             STATE["beat_count"] += 1
@@ -193,6 +200,8 @@ def receive_loop():
                                 CONTROLLER.send_color(rgb, exclude=settings["segments"]["ip"])
                                 if settings["segments"]["ip"]:
                                     colors = render(settings["segments"], features, PALETTES[settings["palette"]], palette_index, settings["brightness"], elapsed=now)
+                                    if settings["music"]["mode"] == "instrument":
+                                        colors = render_routes(settings["music"], levels, settings["segments"]["count"], settings["brightness"], settings["segments"]["reverse"])
                                     CONTROLLER.udp.sendto(packet(colors), (settings["segments"]["ip"], 4003))
                                 if settings["entities"] and (HA_PENDING is None or HA_PENDING.done()):
                                     HA_PENDING = HA_POOL.submit(send_ha, settings["entities"], rgb)
@@ -264,6 +273,8 @@ def api_settings():
             if data["palette"] not in PALETTES:
                 raise ValueError("Unknown palette")
             changes["palette"] = data["palette"]
+        if "music" in data:
+            changes["music"] = validate_music(data["music"])
         if "segments" in data:
             changes["segments"] = validate_segments(data["segments"])
         if "entities" in data:
