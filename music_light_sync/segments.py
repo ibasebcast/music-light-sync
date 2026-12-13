@@ -22,7 +22,7 @@ def validate_segments(value):
     count = int(value.get("count", 16))
     effect = value.get("effect", "chase")
     reverse = value.get("reverse", False)
-    if not 1 <= count <= 24 or effect not in ("chase", "spectrum", "christmas", "vu", "burst", "wave", "candy", "comet", "pingpong", "aurora", "snow", "sparkle", "split", "ripple", "pulse", "rainbow", "fire") or not isinstance(reverse, bool):
+    if not 1 <= count <= 24 or effect not in ("chase", "spectrum", "christmas", "vu", "burst", "wave", "candy", "comet", "pingpong", "aurora", "snow", "sparkle", "split", "split_alternating", "ripple", "pulse", "rainbow", "fire") or not isinstance(reverse, bool):
         raise ValueError("Invalid segment settings (1-24 segments)")
     speed = float(value.get("speed", 1))
     if not .25 <= speed <= 4:
@@ -97,6 +97,11 @@ def render(config, features, palette, phase, brightness, elapsed=0):
         elif effect == "split":
             color = palette[0] if x<.5 else palette[1]
             level = .2+.8*(accent if x<.5 else energy)
+        elif effect == "split_alternating":
+            # Interleave the original beat and energy groups across the strip.
+            beat_group = i % 2 == 0
+            color = palette[0] if beat_group else palette[1]
+            level = .2+.8*(accent if beat_group else energy)
         elif effect == "ripple":
             w = (1+math.cos(2*math.pi*(abs(x-.5)*3-t)))/2
             level = .12+.88*w**3
