@@ -22,3 +22,11 @@ def test_reverse():
     cfg = validate_segments({"ip":"10.0.0.2","count":20})
     args = ({"rms":.1}, [(255,0,0),(0,255,0)], 2, 100)
     assert render(dict(cfg, reverse=True), *args) == render(cfg,*args)[::-1]
+
+
+def test_modified_split_beat():
+    cfg = validate_segments({"ip":"10.0.0.2","count":5,"effect":"split_alternating"})
+    args = ({"rms":0,"beat_age":0}, [(255,0,0),(0,255,0)], 0, 100)
+    expected = [(255,0,0),(0,51,0),(255,0,0),(0,51,0),(255,0,0)]
+    assert render(cfg,*args) == expected
+    assert render(dict(cfg, reverse=True), *args) == expected[::-1]
